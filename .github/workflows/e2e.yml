@@ -24,6 +24,11 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
+      - name: Check template versions
+        # Plain node, no dependencies: fail fast when a template's devDependency
+        # ranges drift from the workspace versions.
+        run: node scripts/check-template-versions.mjs
+
       - name: Use repo npm version
         run: npm install -g npm@11.5.1
 
