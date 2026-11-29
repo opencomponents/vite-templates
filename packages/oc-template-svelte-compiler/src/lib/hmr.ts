@@ -20,14 +20,14 @@ export const appBlock = ({
   window.oc.cmd = window.oc.cmd || [];
 
   import App from "${entry}";
-  import { mount } from 'svelte'
+  import { mount } from 'svelte';
 
   const container = document.getElementById('root');
 
   window.oc.cmd.push(() => {
-    mount(View, {
+    mount(App, {
       target: container,
-      props: rest
+      props: data
     });
     window.oc.events.fire('oc:rendered', { ...settings, element: container,  });
   });

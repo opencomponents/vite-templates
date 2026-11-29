@@ -11,7 +11,7 @@ const funFacts: Record<number, string> = {
 // Promises that resolve on the client instead of blocking the render.
 export const server = new Server({
   development: {
-    // Stream browser console logs to the terminal during `npm start`
+    // Stream browser console logs to the terminal during `npm run dev`
     console: true,
   },
 })

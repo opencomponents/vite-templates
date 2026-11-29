@@ -1,5 +1,5 @@
 import { InitialData, serverClient, getSettings } from 'oc-server/client';
-import styles from './styles.css';
+import styles from './styles.module.css';
 import logo from '../public/logo.png';
 
 const onRender = (cb: (element: HTMLElement) => void) => {

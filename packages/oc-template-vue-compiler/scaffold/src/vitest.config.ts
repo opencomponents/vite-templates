@@ -1,8 +1,8 @@
 import { defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
 
-// Vitest-only config. The packaging build reads vite.config.ts (which must
-// stay plugin-free), so .vue support for unit tests lives here.
+// Vitest-only config. vite.config.ts only registers the vue plugin for
+// `vite dev`, so .vue support for unit tests lives here.
 export default defineConfig({
   plugins: [vue()],
   test: {
