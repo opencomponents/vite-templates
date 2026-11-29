@@ -1,11 +1,16 @@
 import type { Plugin, ViteDevServer } from 'vite';
+import { devPanelJs } from './panel';
+import { resolveParams } from './params';
+import type { ParamDefinition } from './params';
 
 interface OcVitePluginOptions {
   port?: number;
+  panel?: boolean;
 }
 
 export function oc(options: OcVitePluginOptions = {}): Plugin {
   const moduleRequire = typeof require !== 'undefined' ? require : null;
+  const panelEnabled = options.panel !== false;
 
   if (!moduleRequire) {
     throw new Error(
@@ -22,7 +27,7 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
       const esbuild = moduleRequire('esbuild');
       const { loadConfigFromFile } = moduleRequire('vite');
       const ocClientBrowser = moduleRequire('oc-client-browser');
-      const { getContext, getDefaultParams, parsePkg } = moduleRequire('./oc');
+      const { getContext, parsePkg } = moduleRequire('./oc');
       const getMockedPlugins = moduleRequire('./get-mocked-plugins').default;
 
       const pkg = JSON.parse(
@@ -116,7 +121,8 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
         name: string,
         version: string,
         appEntry: string,
-        imports: Record<string, string> = {}
+        imports: Record<string, string> = {},
+        panelHtml = ''
       ) => {
         return `
 <!DOCTYPE html>
@@ -143,6 +149,7 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
   <body>
     <script src="/oc-client/client.js"></script>
     ${appBlock({ name, version, entry: appEntry })}
+    ${panelHtml}
   </body>
 </html>
   `;
@@ -154,6 +161,7 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
         version: string,
         appEntry: string,
         imports: Record<string, string> = {},
+        panelHtml = '',
         filePath = 'index.html'
       ) => {
         let htmlTemplate;
@@ -176,7 +184,7 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
           document.body.appendChild(script);
         }
       </script>
-      ${appBlock({ name, version, entry: appEntry })}</body>`
+      ${appBlock({ name, version, entry: appEntry })}${panelHtml}</body>`
           );
         } catch (error) {
           htmlTemplate = getBaseTemplate(
@@ -184,7 +192,8 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
             name,
             version,
             appEntry,
-            imports
+            imports,
+            panelHtml
           );
         }
 
@@ -205,9 +214,40 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
         plugin.register.register(null, null, () => {});
       }
 
-      const defaultParams = getDefaultParams(
-        pkg.oc?.parameters ?? parametersSchema
+      const schema = (pkg.oc?.parameters ?? parametersSchema) as
+        | Record<string, ParamDefinition>
+        | undefined;
+
+      const panelParameters = Object.entries(schema ?? {}).map(
+        ([paramName, definition]) => {
+          const param = definition ?? {};
+          return {
+            name: paramName,
+            type: param.type,
+            mandatory: param.mandatory === true,
+            description: param.description,
+            example: param.example,
+            default: param.default,
+          };
+        }
       );
+
+      const getPanelHtml = (missing: string[]) => {
+        if (!panelEnabled) {
+          return '';
+        }
+
+        const payload = {
+          name,
+          version,
+          parameters: panelParameters,
+          missing,
+        };
+        const json = JSON.stringify(payload).replace(/</g, '\\u003c');
+
+        return `<script type="application/json" id="__oc_params__">${json}</script>
+    <script src="/__oc/panel.js" defer></script>`;
+      };
 
       const baseConfig = await loadConfigFromFile(
         {
@@ -225,6 +265,12 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
         res.statusCode = 200;
         res.setHeader('Content-Type', 'text/javascript');
         res.end(clientJs);
+      });
+
+      server.middlewares.use('/__oc/panel.js', (req, res) => {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'text/javascript');
+        res.end(devPanelJs);
       });
 
       server.middlewares.use(async (req, res, next) => {
@@ -276,9 +322,14 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
       });
 
       server.middlewares.use(async (req, res, next) => {
-        if (req.method === 'GET' && req.url === '/') {
+        const requestUrl = new URL(req.url || '/', 'http://localhost');
+
+        if (req.method === 'GET' && requestUrl.pathname === '/') {
           try {
-            const params = defaultParams;
+            const { values: params, missing } = resolveParams(
+              schema,
+              requestUrl.searchParams
+            );
             const { context, responseHeaders } = getContext(
               plugins,
               req as any,
@@ -291,7 +342,8 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
               appEntry,
               typeof baseConfigImports === 'object' && !!baseConfigImports
                 ? (baseConfigImports as Record<string, string>)
-                : {}
+                : {},
+              getPanelHtml(missing)
             );
             const data = await dataProvider(context);
             htmlTemplate = htmlTemplate.replace(
