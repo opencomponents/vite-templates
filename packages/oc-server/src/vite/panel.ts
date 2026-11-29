@@ -43,7 +43,8 @@ export const devPanelJs = `(function () {
     'button.action.primary{background:#1d4ed8;border-color:#1d4ed8;color:#fff;}',
     'button.action.primary:hover{background:#1e40af;}',
     '.errors{padding:0 12px 10px;color:#b42318;font-size:11px;line-height:1.4;}',
-    '.linkbtn{padding:0;border:0;background:transparent;color:#1d4ed8;font:inherit;font-size:11px;text-decoration:underline;cursor:pointer;}'
+    '.linkbtn{padding:0;border:0;background:transparent;color:#1d4ed8;font:inherit;font-size:11px;text-decoration:underline;cursor:pointer;}',
+    '.mocks{padding:8px 12px 10px;border-top:1px solid #e6eaf1;color:#94a3b8;font-size:10px;line-height:1.35;word-break:break-word;}'
   ].join('');
 
   function boot() {
@@ -74,8 +75,6 @@ export const devPanelJs = `(function () {
         query = new URLSearchParams('');
       }
 
-      var warned = Array.isArray(payload.missing) && payload.missing.length > 0;
-
       var host = document.createElement('div');
       host.setAttribute('data-oc-dev-panel', '');
       host.style.cssText =
@@ -94,9 +93,9 @@ export const devPanelJs = `(function () {
       var pill = document.createElement('button');
       pill.type = 'button';
       pill.className = 'pill';
-      pill.title = payload.name
-        ? String(payload.name)
-        : 'OC component parameters';
+      pill.title =
+        (payload.name ? String(payload.name) : 'OC component parameters') +
+        ' (Alt+P)';
       pill.setAttribute('aria-expanded', 'false');
       pill.setAttribute('aria-controls', 'oc-dev-card');
 
@@ -104,12 +103,12 @@ export const devPanelJs = `(function () {
       pillLabel.textContent = '⚙ OC params';
       pill.appendChild(pillLabel);
 
-      if (warned) {
-        var dot = document.createElement('span');
-        dot.className = 'dot';
-        dot.setAttribute('aria-hidden', 'true');
-        pill.appendChild(dot);
-      }
+      // Always created; refreshMissing shows it while a required value is
+      // empty. This keeps the warning live instead of baked in at load.
+      var dot = document.createElement('span');
+      dot.className = 'dot hidden';
+      dot.setAttribute('aria-hidden', 'true');
+      pill.appendChild(dot);
       wrap.appendChild(pill);
 
       var card = document.createElement('div');
@@ -147,12 +146,6 @@ export const devPanelJs = `(function () {
       rows.className = 'rows';
 
       var fields = [];
-      var missingSet = {};
-      (Array.isArray(payload.missing) ? payload.missing : []).forEach(
-        function (name) {
-          missingSet[String(name)] = true;
-        }
-      );
 
       if (payload.parameters.length === 0) {
         var empty = document.createElement('div');
@@ -174,10 +167,9 @@ export const devPanelJs = `(function () {
         var example = param.example === undefined ? null : param.example;
         var fallback = param.default === undefined ? null : param.default;
         var hint = example !== null ? example : fallback;
-        var isMissing = mandatory && missingSet[name] === true;
 
         var row = document.createElement('div');
-        row.className = isMissing ? 'row missing' : 'row';
+        row.className = 'row';
 
         var top = document.createElement('div');
         top.className = 'row-top';
@@ -197,12 +189,10 @@ export const devPanelJs = `(function () {
         requiredBadge.textContent = mandatory ? 'required' : 'optional';
         top.appendChild(requiredBadge);
 
-        if (isMissing) {
-          var chip = document.createElement('span');
-          chip.className = 'chip';
-          chip.textContent = 'missing';
-          top.appendChild(chip);
-        }
+        var chip = document.createElement('span');
+        chip.className = 'chip hidden';
+        chip.textContent = 'missing';
+        top.appendChild(chip);
         row.appendChild(top);
 
         if (param.description) {
@@ -252,7 +242,15 @@ export const devPanelJs = `(function () {
         }
 
         rows.appendChild(row);
-        fields.push({ name: name, param: param, input: input });
+        fields.push({
+          name: name,
+          param: param,
+          input: input,
+          row: row,
+          chip: chip
+        });
+        input.addEventListener('input', refreshMissing);
+        input.addEventListener('change', refreshMissing);
       });
 
       card.appendChild(rows);
@@ -272,19 +270,78 @@ export const devPanelJs = `(function () {
       var actions = document.createElement('div');
       actions.className = 'actions';
 
+      var copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'action';
+      copy.textContent = 'Copy link';
+
       var apply = document.createElement('button');
       apply.type = 'button';
       apply.className = 'action primary';
       apply.textContent = 'Apply';
 
+      actions.appendChild(copy);
       actions.appendChild(apply);
       foot.appendChild(reset);
       foot.appendChild(actions);
       card.appendChild(foot);
+
+      var mockedPlugins = [];
+      if (Array.isArray(payload.mockedPlugins)) {
+        payload.mockedPlugins.forEach(function (pluginName) {
+          if (pluginName === undefined || pluginName === null) return;
+          var label = String(pluginName);
+          if (label) mockedPlugins.push(label);
+        });
+      }
+
+      if (mockedPlugins.length > 0) {
+        var mocks = document.createElement('div');
+        mocks.className = 'mocks';
+        mocks.textContent =
+          String(mockedPlugins.length) +
+          (mockedPlugins.length === 1
+            ? ' plugin mocked: '
+            : ' plugins mocked: ') +
+          mockedPlugins.join(', ');
+        card.appendChild(mocks);
+      }
+
       wrap.appendChild(card);
 
       var force = false;
       var open = false;
+      var copyTimer = null;
+
+      function isEmptyField(field) {
+        var value = field.input.value;
+        return value === undefined || value === null || String(value) === '';
+      }
+
+      // Same rule Apply uses: required, empty and with no fallback to resolve.
+      function isMissingNow(field) {
+        var param = field.param;
+        return (
+          isEmptyField(field) &&
+          param.mandatory === true &&
+          param.example === undefined &&
+          param.default === undefined
+        );
+      }
+
+      function refreshMissing() {
+        var anyMissing = false;
+
+        fields.forEach(function (field) {
+          var missing = isMissingNow(field);
+          if (missing) anyMissing = true;
+          field.row.className = missing ? 'row missing' : 'row';
+          field.chip.className = missing ? 'chip' : 'chip hidden';
+        });
+
+        dot.className = anyMissing ? 'dot' : 'dot hidden';
+        return anyMissing;
+      }
 
       function collect() {
         var params = new URLSearchParams();
@@ -355,6 +412,53 @@ export const devPanelJs = `(function () {
         card.className = open ? 'card' : 'card hidden';
       }
 
+      function copyLink() {
+        var search = collect().params.toString();
+        var url =
+          window.location.origin +
+          window.location.pathname +
+          (search ? '?' + search : '');
+
+        function markCopied() {
+          copy.textContent = 'Copied';
+          if (copyTimer !== null) window.clearTimeout(copyTimer);
+          copyTimer = window.setTimeout(function () {
+            copy.textContent = 'Copy link';
+            copyTimer = null;
+          }, 1500);
+        }
+
+        try {
+          var clipboard = navigator.clipboard;
+          if (!clipboard || typeof clipboard.writeText !== 'function') return;
+          var pending = clipboard.writeText(url);
+          // Older browsers return undefined; a rejected promise (permissions,
+          // insecure origin) is deliberately ignored.
+          if (pending && typeof pending.then === 'function') {
+            pending.then(markCopied, function () {});
+          } else {
+            markCopied();
+          }
+        } catch (error) {
+          // Clipboard access is best-effort in a dev-only tool.
+        }
+      }
+
+      function isFromPanel(event) {
+        try {
+          if (typeof event.composedPath === 'function') {
+            return event.composedPath().indexOf(host) !== -1;
+          }
+          return !!(
+            event.target &&
+            typeof host.contains === 'function' &&
+            host.contains(event.target)
+          );
+        } catch (error) {
+          return true;
+        }
+      }
+
       pill.addEventListener('click', function () {
         setOpen(!open);
       });
@@ -368,9 +472,29 @@ export const devPanelJs = `(function () {
       reset.addEventListener('click', function () {
         window.location.assign(window.location.pathname);
       });
+      copy.addEventListener('click', copyLink);
       document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && open) setOpen(false);
+        if (event.key === 'Escape' && open) {
+          setOpen(false);
+          return;
+        }
+
+        // Alt+P works even when the Option key turns 'p' into another glyph,
+        // hence the physical-key check. Events from inside the panel never
+        // self-toggle, and the default is only prevented when handled.
+        var isToggle =
+          event.altKey === true &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          (event.key === 'p' || event.key === 'P' || event.code === 'KeyP');
+
+        if (!isToggle || event.defaultPrevented || isFromPanel(event)) return;
+
+        event.preventDefault();
+        setOpen(!open);
       });
+
+      refreshMissing();
 
       (document.body || document.documentElement).appendChild(host);
     } catch (error) {

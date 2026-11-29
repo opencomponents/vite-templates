@@ -162,6 +162,8 @@ const fixtureDir = path.join(tempRoot, 'component');
 const missingFixtureDir = path.join(tempRoot, 'missing-component');
 const hotReloadFixtureDir = path.join(tempRoot, 'hot-reload-component');
 const schemaFixtureDir = path.join(tempRoot, 'schema-component');
+const mocksRoot = path.join(tempRoot, 'mocked-plugins');
+const mocksFixtureDir = path.join(mocksRoot, 'component');
 const originalCwd = process.cwd();
 
 const hotReloadServerV1 = `export const data = async (context: any) => ({
@@ -308,6 +310,20 @@ beforeAll(() => {
 
   createFixture(hotReloadFixtureDir, undefined, hotReloadServerV1);
   createFixture(schemaFixtureDir, undefined, schemaServerV1);
+
+  // getMockedPlugins walks up from the component's parent, so this fixture
+  // needs its own oc.json closer than the temp root's empty one.
+  fs.mkdirSync(mocksRoot, { recursive: true });
+  fs.writeFileSync(
+    path.join(mocksRoot, 'oc.json'),
+    JSON.stringify({
+      mocks: { plugins: { static: { analytics: 'x', auth: 'y' } } },
+    })
+  );
+  createFixture(mocksFixtureDir, {
+    name: { type: 'string', mandatory: true, example: 'Jane' },
+    token: { type: 'string', mandatory: true },
+  });
 });
 
 afterAll(() => {
@@ -358,6 +374,37 @@ describe('oc() dev parameters panel', () => {
     expect(response.body).toContain('attachShadow');
   });
 
+  it('ships live missing-state, copy-link and Alt+P panel behavior', async () => {
+    process.chdir(fixtureDir);
+    const dispatch = await configure();
+
+    const response = await dispatch('/__oc/panel.js');
+
+    expect(response.statusCode).toBe(200);
+    // Live missing state: row highlight, chip and the pill's warning dot are
+    // recomputed on every field edit rather than baked in at load.
+    expect(response.body).toContain('refreshMissing');
+    expect(response.body).toContain(
+      "addEventListener('input', refreshMissing)"
+    );
+    expect(response.body).toContain(
+      "addEventListener('change', refreshMissing)"
+    );
+    // Copy link collects the same params as Apply and copies a full URL.
+    expect(response.body).toContain('Copy link');
+    expect(response.body).toContain('navigator.clipboard');
+    expect(response.body).toContain('writeText');
+    expect(response.body).toContain('location.origin');
+    expect(response.body).toContain('Copied');
+    // Alt+P toggles the panel; Esc still closes it.
+    expect(response.body).toContain('Alt+P');
+    expect(response.body).toContain("event.code === 'KeyP'");
+    expect(response.body).toContain('preventDefault');
+    // Mocked plugin names are rendered when present.
+    expect(response.body).toContain('mockedPlugins');
+    expect(response.body).toContain('plugins mocked: ');
+  });
+
   it('injects the parameter data island and the panel script', async () => {
     process.chdir(fixtureDir);
     const dispatch = await configure();
@@ -368,9 +415,20 @@ describe('oc() dev parameters panel', () => {
     expect(response.body).toContain('"name":"year"');
     expect(response.body).toContain('"mandatory":true');
     expect(response.body).toContain('"missing":[]');
+    expect(response.body).toContain('"mockedPlugins":[]');
     expect(response.body).toContain(
       '<script src="/__oc/panel.js" defer></script>'
     );
+  });
+
+  it('includes mocked plugin names in the island payload', async () => {
+    process.chdir(mocksFixtureDir);
+    const dispatch = await configure();
+
+    const response = await dispatch('/');
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain('"mockedPlugins":["analytics","auth"]');
   });
 
   it('reports missing mandatory parameters', async () => {
@@ -396,6 +454,7 @@ describe('oc() dev parameters panel', () => {
     );
     expect(response.body).not.toContain('__oc_params__');
     expect(response.body).not.toContain('/__oc/panel.js');
+    expect(response.body).not.toContain('mockedPlugins');
   });
 });
 
