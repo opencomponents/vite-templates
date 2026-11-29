@@ -242,6 +242,7 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
           version,
           parameters: panelParameters,
           missing,
+          mockedPlugins: plugins.map((plugin: { name: string }) => plugin.name),
         };
         const json = JSON.stringify(payload).replace(/</g, '\\u003c');
 
