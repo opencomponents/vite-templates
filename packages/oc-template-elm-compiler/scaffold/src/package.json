@@ -3,7 +3,9 @@
   "description": "",
   "version": "1.0.0",
   "type": "module",
-  "scripts": {},
+  "scripts": {
+    "dev": "vite dev"
+  },
   "oc": {
     "files": {
       "data": "src/server.ts",
@@ -18,8 +20,8 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "oc-server": "^4.0.5",
-    "oc-template-elm-compiler": "^3.0.3",
+    "oc-server": "^4.1.0",
+    "oc-template-elm-compiler": "^4.0.0",
     "elm": "^0.19.1-6",
     "typescript": "^5.9.3",
     "vite": "^8.3.8"
