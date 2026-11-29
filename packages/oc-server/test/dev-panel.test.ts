@@ -26,6 +26,38 @@ interface Route {
 
 const createFakeServer = () => {
   const routes: Route[] = [];
+  const watched = new Set<string>();
+  const changeHandlers: Array<(file: string) => unknown> = [];
+  const sent: unknown[] = [];
+  const errors: string[] = [];
+
+  const watcher = {
+    add(paths: string | string[]) {
+      const list = Array.isArray(paths) ? paths : [paths];
+      for (const file of list) {
+        watched.add(path.resolve(file));
+      }
+    },
+    on(event: string, listener: (file: string) => unknown) {
+      if (event === 'change') {
+        changeHandlers.push(listener);
+      }
+    },
+    off(event: string, listener: (file: string) => unknown) {
+      if (event === 'change') {
+        const index = changeHandlers.indexOf(listener);
+        if (index >= 0) {
+          changeHandlers.splice(index, 1);
+        }
+      }
+    },
+  };
+
+  const ws = {
+    send(payload: unknown) {
+      sent.push(payload);
+    },
+  };
 
   const server = {
     middlewares: {
@@ -42,6 +74,23 @@ const createFakeServer = () => {
     },
     transformIndexHtml: async (_url: string, html: string) => html,
     ssrFixStacktrace: () => {},
+    watcher,
+    ws,
+    config: {
+      logger: {
+        info: () => {},
+        warn: () => {},
+        error: (message: string) => {
+          errors.push(String(message));
+        },
+      },
+    },
+  };
+
+  const fireChange = async (file: string) => {
+    for (const handler of changeHandlers) {
+      await handler(path.resolve(file));
+    }
   };
 
   const dispatch = async (url: string, method = 'GET') => {
@@ -90,17 +139,48 @@ const createFakeServer = () => {
     return { statusCode: res.statusCode, headers, body };
   };
 
-  return { server, dispatch };
+  return { server, dispatch, watcher, ws, sent, errors, watched, fireChange };
 };
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-panel-'));
 const fixtureDir = path.join(tempRoot, 'component');
 const missingFixtureDir = path.join(tempRoot, 'missing-component');
+const hotReloadFixtureDir = path.join(tempRoot, 'hot-reload-component');
+const schemaFixtureDir = path.join(tempRoot, 'schema-component');
 const originalCwd = process.cwd();
+
+const hotReloadServerV1 = `export const data = async (context: any) => ({
+  name: 'v1',
+  ...(context.params ?? {}),
+});
+`;
+const hotReloadServerV2 = `export const data = async (context: any) => ({
+  name: 'v2',
+  ...(context.params ?? {}),
+});
+`;
+const hotReloadServerV3 = `export const data = async (context: any) => ({
+  name: 'v3',
+  ...(context.params ?? {}),
+});
+`;
+const schemaServerV1 = `export const server = {
+  getData: () => (_context: any, callback: any) =>
+    callback(null, { topic: 'one' }),
+  _parameters: { alpha: { type: 'string', example: 'a' } },
+};
+`;
+const schemaServerV2 = `export const server = {
+  getData: () => (context: any, callback: any) =>
+    callback(null, { topic: 'two', ...(context.params ?? {}) }),
+  _parameters: { beta: { type: 'number', example: 2 } },
+};
+`;
 
 const createFixture = (
   directory: string,
-  parameters: Record<string, unknown>
+  parameters?: Record<string, unknown>,
+  serverSource?: string
 ) => {
   const compilerDir = path.join(
     directory,
@@ -118,8 +198,11 @@ const createFixture = (
         version: '1.0.0',
         oc: {
           files: {
+            ...(serverSource === undefined ? {} : { data: 'src/server.ts' }),
             template: { src: 'src/index.ts', type: 'oc-template-test' },
           },
+          // Omitted entirely when undefined so tests can exercise a server
+          // that declares its own parameters.
           parameters,
         },
       },
@@ -127,6 +210,11 @@ const createFixture = (
       2
     )
   );
+
+  if (serverSource !== undefined) {
+    fs.mkdirSync(path.join(directory, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(directory, 'src', 'server.ts'), serverSource);
+  }
 
   fs.writeFileSync(
     path.join(compilerDir, 'package.json'),
@@ -143,16 +231,19 @@ const createFixture = (
   );
 };
 
-const configure = async (options?: { panel?: boolean }) => {
-  const { server, dispatch } = createFakeServer();
+const configureHarness = async (options?: { panel?: boolean }) => {
+  const harness = createFakeServer();
   const plugin = oc(options);
 
   await (
     plugin.configureServer as unknown as (server: unknown) => Promise<void>
-  )(server);
+  )(harness.server);
 
-  return dispatch;
+  return harness;
 };
+
+const configure = async (options?: { panel?: boolean }) =>
+  (await configureHarness(options)).dispatch;
 
 beforeAll(() => {
   // The plugin loads its local siblings with a runtime require() so the built
@@ -187,6 +278,9 @@ beforeAll(() => {
     name: { type: 'string', mandatory: true, example: 'Jane' },
     token: { type: 'string', mandatory: true },
   });
+
+  createFixture(hotReloadFixtureDir, undefined, hotReloadServerV1);
+  createFixture(schemaFixtureDir, undefined, schemaServerV1);
 });
 
 afterAll(() => {
@@ -247,7 +341,9 @@ describe('oc() dev parameters panel', () => {
     expect(response.body).toContain('"name":"year"');
     expect(response.body).toContain('"mandatory":true');
     expect(response.body).toContain('"missing":[]');
-    expect(response.body).toContain('<script src="/__oc/panel.js" defer></script>');
+    expect(response.body).toContain(
+      '<script src="/__oc/panel.js" defer></script>'
+    );
   });
 
   it('reports missing mandatory parameters', async () => {
@@ -273,6 +369,123 @@ describe('oc() dev parameters panel', () => {
     );
     expect(response.body).not.toContain('__oc_params__');
     expect(response.body).not.toContain('/__oc/panel.js');
+  });
+});
+
+describe('oc() server hot reload', () => {
+  it('watches the server bundle inputs and rebuilds them on change', async () => {
+    process.chdir(hotReloadFixtureDir);
+    const serverFile = path.resolve('src/server.ts');
+    fs.writeFileSync(serverFile, hotReloadServerV1);
+
+    const harness = await configureHarness();
+
+    // The esbuild metafile is used to track the entry point.
+    expect(harness.watched.has(serverFile)).toBe(true);
+
+    const before = await harness.dispatch('/');
+    expect(before.body).toContain('<main>{"name":"v1"}</main>');
+    expect(harness.sent).toEqual([]);
+
+    // Client-only changes must not rebuild the provider or reload the page.
+    await harness.fireChange(path.resolve('src/index.ts'));
+    expect(harness.sent).toEqual([]);
+    expect((await harness.dispatch('/')).body).toContain('"name":"v1"');
+
+    fs.writeFileSync(serverFile, hotReloadServerV2);
+    await harness.fireChange(serverFile);
+
+    const after = await harness.dispatch('/');
+    expect(after.statusCode).toBe(200);
+    expect(after.body).toContain('<main>{"name":"v2"}</main>');
+    expect(harness.sent).toContainEqual({ type: 'full-reload' });
+  });
+
+  it('keeps the previous provider and dev server alive when a rebuild fails', async () => {
+    process.chdir(hotReloadFixtureDir);
+    const serverFile = path.resolve('src/server.ts');
+    fs.writeFileSync(serverFile, hotReloadServerV1);
+
+    const harness = await configureHarness();
+    expect((await harness.dispatch('/')).body).toContain('"name":"v1"');
+
+    fs.writeFileSync(serverFile, 'export const data = async ( => {');
+    await harness.fireChange(serverFile);
+
+    // The failed build is reported against the changed file, and the request
+    // still succeeds with the last good provider.
+    expect(harness.errors.join('\n')).toContain('src/server.ts');
+    const duringFailure = await harness.dispatch('/');
+    expect(duringFailure.statusCode).toBe(200);
+    expect(duringFailure.body).toContain('<main>{"name":"v1"}</main>');
+    expect(harness.sent).toEqual([]);
+
+    fs.writeFileSync(serverFile, hotReloadServerV3);
+    await harness.fireChange(serverFile);
+
+    const recovered = await harness.dispatch('/');
+    expect(recovered.body).toContain('<main>{"name":"v3"}</main>');
+    expect(harness.sent).toContainEqual({ type: 'full-reload' });
+  });
+
+  it('recomputes the panel parameters from the rebuilt server', async () => {
+    process.chdir(schemaFixtureDir);
+    const serverFile = path.resolve('src/server.ts');
+    fs.writeFileSync(serverFile, schemaServerV1);
+
+    const harness = await configureHarness();
+
+    const before = await harness.dispatch('/');
+    expect(before.body).toContain('"name":"alpha"');
+    expect(before.body).toContain('<main>{"topic":"one"}</main>');
+
+    fs.writeFileSync(serverFile, schemaServerV2);
+    await harness.fireChange(serverFile);
+
+    const after = await harness.dispatch('/');
+    expect(after.body).toContain('"name":"beta"');
+    expect(after.body).not.toContain('"name":"alpha"');
+    // No query: beta falls back to its example value, coerced by the new schema.
+    expect(after.body).toContain('<main>{"topic":"two","beta":2}</main>');
+
+    // Regression: query resolution must validate against the REBUILT schema,
+    // not the one captured at configureServer time. A stale schema would pass
+    // the new param through as an unknown query param (string "7").
+    const resolved = await harness.dispatch('/?beta=7');
+    expect(resolved.body).toContain('"beta":7');
+    expect(resolved.body).not.toContain('"beta":"7"');
+  });
+
+  it('adds newly imported files to the watcher', async () => {
+    process.chdir(hotReloadFixtureDir);
+    const serverFile = path.resolve('src/server.ts');
+    const helperFile = path.resolve('src/helper.ts');
+    fs.rmSync(helperFile, { force: true });
+    fs.writeFileSync(serverFile, hotReloadServerV1);
+
+    const harness = await configureHarness();
+    expect(harness.watched.has(helperFile)).toBe(false);
+
+    fs.writeFileSync(helperFile, "export const version = 'v2';\n");
+    fs.writeFileSync(
+      serverFile,
+      `import { version } from './helper';
+export const data = async (context: any) => ({
+  name: version,
+  ...(context.params ?? {}),
+});
+`
+    );
+    await harness.fireChange(serverFile);
+
+    // The metafile of the rebuild revealed the new import.
+    expect(harness.watched.has(helperFile)).toBe(true);
+    expect((await harness.dispatch('/')).body).toContain('"name":"v2"');
+
+    fs.writeFileSync(helperFile, "export const version = 'v3';\n");
+    await harness.fireChange(helperFile);
+
+    expect((await harness.dispatch('/')).body).toContain('"name":"v3"');
   });
 });
 

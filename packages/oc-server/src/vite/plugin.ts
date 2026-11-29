@@ -2,6 +2,8 @@ import type { Plugin, ViteDevServer } from 'vite';
 import { devPanelJs } from './panel';
 import { resolveParams } from './params';
 import type { ParamDefinition } from './params';
+import { createServerProvider } from './server-provider';
+import type { ServerProvider } from './server-provider';
 
 interface OcVitePluginOptions {
   /** Port for the Vite dev server. Omit to use Vite's default (or config). */
@@ -12,6 +14,7 @@ interface OcVitePluginOptions {
 export function oc(options: OcVitePluginOptions = {}): Plugin {
   const moduleRequire = typeof require !== 'undefined' ? require : null;
   const panelEnabled = options.panel !== false;
+  let provider: ServerProvider | null = null;
 
   if (!moduleRequire) {
     throw new Error(
@@ -23,6 +26,10 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
     name: 'oc-vite-plugin',
     config() {
       return options.port ? { server: { port: options.port } } : undefined;
+    },
+    closeBundle() {
+      provider?.dispose();
+      provider = null;
     },
     async configureServer(server: ViteDevServer) {
       const fs = moduleRequire('node:fs');
@@ -79,46 +86,6 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
       }
 
       const template = result.value;
-
-      const promisify =
-        (fn: any) =>
-        (...args: any) =>
-          new Promise((resolve, reject) =>
-            fn(...args, (err: any, data: any) =>
-              err ? reject(err) : resolve(data)
-            )
-          );
-
-      const getDataProvider = (serverEntry?: string) => {
-        if (!serverEntry) {
-          return {
-            dataProvider: async (context: { params: {} }) => ({
-              ...(context.params ?? {}),
-            }),
-          };
-        }
-
-        const result = esbuild.buildSync({
-          entryPoints: [serverEntry],
-          bundle: true,
-          format: 'cjs',
-          write: false,
-        });
-        const code = result.outputFiles[0].text;
-        const backend = vm.runInNewContext(code, {
-          ...globalThis,
-          exports: {},
-          console,
-          module: { exports: {} },
-        });
-
-        const dataProvider = backend.data || backend.server.getData();
-
-        return {
-          dataProvider: promisify(dataProvider),
-          parametersSchema: backend.server?._parameters,
-        };
-      };
 
       const getBaseTemplate = (
         appBlock: any,
@@ -209,32 +176,61 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
       const appEntry = parsedPkg.appEntry;
       const serverEntry = parsedPkg.serverEntry;
 
-      const dpResult = getDataProvider(serverEntry);
-      const dataProvider = dpResult.dataProvider;
-      const parametersSchema = dpResult.parametersSchema;
+      const serverProvider = createServerProvider({
+        serverEntry,
+        esbuild,
+        vm,
+        cwd: process.cwd(),
+        logger: server.config?.logger,
+      });
+      provider = serverProvider;
 
       const plugins = getMockedPlugins(path.join(process.cwd(), '..'));
       for (const plugin of plugins) {
         plugin.register.register(null, null, () => {});
       }
 
-      const schema = (pkg.oc?.parameters ?? parametersSchema) as
+      // Read per request: a hot rebuild may change `.withParameters()`, and
+      // query resolution must validate against the current schema, not the
+      // one captured at startup.
+      const getSchema = () =>
+        (pkg.oc?.parameters ?? serverProvider.parametersSchema) as
         | Record<string, ParamDefinition>
         | undefined;
 
-      const panelParameters = Object.entries(schema ?? {}).map(
-        ([paramName, definition]) => {
-          const param = definition ?? {};
-          return {
-            name: paramName,
-            type: param.type,
-            mandatory: param.mandatory === true,
-            description: param.description,
-            example: param.example,
-            default: param.default,
-          };
-        }
-      );
+      // Recomputed on every successful server rebuild so `.withParameters()`
+      // edits show up in the panel without restarting `vite dev`.
+      const getPanelParameters = () => {
+        const parameters = (pkg.oc?.parameters ??
+          serverProvider.parametersSchema) as
+          | Record<string, ParamDefinition>
+          | undefined;
+
+        return Object.entries(parameters ?? {}).map(
+          ([paramName, definition]) => {
+            const param: ParamDefinition = definition ?? {};
+            return {
+              name: paramName,
+              type: param.type,
+              mandatory: param.mandatory === true,
+              description: param.description,
+              example: param.example,
+              default: param.default,
+            };
+          }
+        );
+      };
+
+      let panelParameters = getPanelParameters();
+
+      serverProvider.watch(server.watcher, {
+        onRebuild() {
+          panelParameters = getPanelParameters();
+          // The initial data is baked into the HTML, so a full reload is what
+          // makes the browser pick up the rebuilt provider.
+          server.ws.send({ type: 'full-reload' });
+        },
+      });
 
       const getPanelHtml = (missing: string[]) => {
         if (!panelEnabled) {
@@ -292,7 +288,7 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
                 parameters,
                 action
               );
-              const props = await dataProvider(context);
+              const props = await serverProvider.dataProvider(context);
 
               const response = [
                 {
@@ -331,7 +327,7 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
         if (req.method === 'GET' && requestUrl.pathname === '/') {
           try {
             const { values: params, missing } = resolveParams(
-              schema,
+              getSchema(),
               requestUrl.searchParams
             );
             const { context, responseHeaders } = getContext(
@@ -349,7 +345,7 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
                 : {},
               getPanelHtml(missing)
             );
-            const data = await dataProvider(context);
+            const data = await serverProvider.dataProvider(context);
             htmlTemplate = htmlTemplate.replace(
               '__INITIAL_DATA__',
               JSON.stringify(data)
