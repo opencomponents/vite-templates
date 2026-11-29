@@ -1,19 +1,18 @@
 import fs from 'fs';
 
+// Stay runnable as `node packages/create-oc/build.js` from the repo root.
+process.chdir(import.meta.dirname);
+
 const templates = fs
   .readdirSync('./templates', { withFileTypes: true })
   .filter((x) => x.isDirectory)
   .map((x) => x.name)
   .sort();
-const cursorRules = fs.readFileSync('./oc-project.mdc', 'utf8');
+const agentsMd = fs.readFileSync('./agents.md', 'utf8');
 
 for (const template of templates) {
-  // Add rules
-  fs.mkdirSync(`./templates/${template}/.cursor/rules`, { recursive: true });
-  fs.writeFileSync(
-    `./templates/${template}/.cursor/rules/oc-project.mdc`,
-    cursorRules
-  );
+  // Ship the same project guide to every generated component.
+  fs.writeFileSync(`./templates/${template}/AGENTS.md`, agentsMd);
   const baseTemplate = template.replace(/\..+$/, '');
 
   const compilerPkg = JSON.parse(
