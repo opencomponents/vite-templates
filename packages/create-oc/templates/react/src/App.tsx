@@ -8,24 +8,41 @@ import styles from './styles.module.css';
 import logo from '../public/logo.png';
 
 type FunFact = ActionOutput<'funFact'>;
+type PendingAction = 'funFact' | 'brokenFact' | null;
 
 const App: React.FC<InitialData> = (props: InitialData) => {
   // These come from the server.ts handler return value
   const { name, year } = props;
   const [fact, setFact] = useState<FunFact | null>(null);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [pending, setPending] = useState<PendingAction>(null);
 
   const getFunFact = async () => {
-    setLoading(true);
+    setPending('funFact');
     setError('');
     try {
       // Call the server action with type safety
       setFact(await serverClient.funFact({ year }));
     } catch (err) {
-      setError(String(err));
+      setFact(null);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      setPending(null);
+    }
+  };
+
+  // Every action can fail. This one exists to prove it: the ServerError thrown
+  // on the server is caught here and rendered in the alert region.
+  const getBrokenFact = async () => {
+    setPending('brokenFact');
+    setFact(null);
+    setError('');
+    try {
+      await serverClient.brokenFact();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPending(null);
     }
   };
 
@@ -49,14 +66,28 @@ const App: React.FC<InitialData> = (props: InitialData) => {
         <p className={styles.subtitle}>
           Born in <span className={styles.pill}>{year}</span>
         </p>
-        {fact && <div className={styles.fact}>{fact.funFact}</div>}
-        {error && <div className={styles.error}>{error}</div>}
+        {/* The live regions stay mounted so screen readers announce updates. */}
+        <div role="status" aria-live="polite">
+          {fact && <div className={styles.fact}>{fact.funFact}</div>}
+        </div>
+        <div role="alert">
+          {error && <div className={styles.error}>{error}</div>}
+        </div>
         <button
           className={styles.button}
+          type="button"
           onClick={getFunFact}
-          disabled={loading}
+          disabled={pending !== null}
         >
-          {loading ? 'Loading…' : 'Fun year fact'}
+          {pending === 'funFact' ? 'Loading…' : 'Fun year fact'}
+        </button>
+        <button
+          className={styles.buttonSecondary}
+          type="button"
+          onClick={getBrokenFact}
+          disabled={pending !== null}
+        >
+          {pending === 'brokenFact' ? 'Failing…' : 'Broken fact'}
         </button>
       </div>
     </div>

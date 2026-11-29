@@ -93,15 +93,20 @@ const createFakeServer = () => {
     }
   };
 
-  const dispatch = async (url: string, method = 'GET') => {
+  const dispatch = async (url: string, method = 'GET', payload?: string) => {
     const headers: Record<string, string> = {};
     let body = '';
+    const listeners: Record<string, Array<(chunk?: unknown) => void>> = {};
 
     const req = {
       method,
       url,
       headers: { 'accept-language': 'en-GB' },
       ip: '127.0.0.1',
+      on(event: string, cb: (chunk?: unknown) => void) {
+        (listeners[event] ??= []).push(cb);
+        return req;
+      },
     };
     const res = {
       statusCode: 200,
@@ -128,6 +133,16 @@ const createFakeServer = () => {
       await route.middleware(req, res, () => {
         advanced = true;
       });
+
+      // A POST handler registers 'data'/'end' listeners and completes
+      // asynchronously once the request body is drained.
+      if (method === 'POST' && (listeners['end']?.length ?? 0) > 0) {
+        for (const onData of listeners['data'] ?? []) {
+          onData(payload ?? '');
+        }
+        await Promise.all((listeners['end'] ?? []).map((onEnd) => onEnd()));
+        return { statusCode: res.statusCode, headers, body };
+      }
 
       if (!advanced) {
         return { statusCode: res.statusCode, headers, body };
@@ -174,6 +189,18 @@ const schemaServerV2 = `export const server = {
   getData: () => (context: any, callback: any) =>
     callback(null, { topic: 'two', ...(context.params ?? {}) }),
   _parameters: { beta: { type: 'number', example: 2 } },
+};
+`;
+const brokenActionServer = `export const server = {
+  getData: () => (context: any, callback: any) => {
+    if (context.action === 'brokenFact') {
+      const error: any = new Error('Deliberately broken action');
+      error.status = 422;
+      callback(error);
+      return;
+    }
+    callback(null, { name: 'ok' });
+  },
 };
 `;
 
@@ -486,6 +513,34 @@ export const data = async (context: any) => ({
     await harness.fireChange(helperFile);
 
     expect((await harness.dispatch('/')).body).toContain('"name":"v3"');
+  });
+
+  it('returns a rejected action in the OC error envelope and keeps serving', async () => {
+    process.chdir(hotReloadFixtureDir);
+    const serverFile = path.resolve('src/server.ts');
+    fs.writeFileSync(serverFile, brokenActionServer);
+
+    const harness = await configureHarness();
+
+    // A rejected action (e.g. ServerError) must not crash the dev server:
+    // it is returned through the OC response envelope so the client-side
+    // catch can render the message.
+    const response = await harness.dispatch(
+      '/',
+      'POST',
+      JSON.stringify({
+        components: [{ action: 'brokenFact', parameters: {} }],
+      })
+    );
+
+    expect(response.statusCode).toBe(200);
+    const envelope = JSON.parse(response.body);
+    expect(envelope[0].status).toBe(422);
+    expect(envelope[0].response.error).toContain('Deliberately broken action');
+
+    // The dev server survives the rejected action.
+    const after = await harness.dispatch('/');
+    expect(after.statusCode).toBe(200);
   });
 });
 

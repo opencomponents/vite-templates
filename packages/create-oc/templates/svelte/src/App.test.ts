@@ -13,5 +13,10 @@ describe('App - Page', () => {
     });
 
     expect(body).toMatch(/Fun year fact/i);
+    expect(body).toMatch(/Broken fact/i);
+    // The async outcomes are announced through live regions.
+    expect(body).toMatch(/role="status"/);
+    expect(body).toMatch(/aria-live="polite"/);
+    expect(body).toMatch(/role="alert"/);
   });
 });

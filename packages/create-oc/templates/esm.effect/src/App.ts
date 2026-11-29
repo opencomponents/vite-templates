@@ -9,6 +9,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedGetFunFact: {},
   CompletedGetFunFact: { funFact: Schema.String },
   FailedGetFunFact: { error: Schema.String },
+  ClickedGetBrokenFact: {},
+  FailedGetBrokenFact: { error: Schema.String },
 });
 
 // Commands describe client-side effects as values. The runtime tracks this
@@ -25,6 +27,28 @@ export const GetFunFact = Command.make(
       Effect.match({
         onSuccess: ({ funFact }) => AppMessage.CompletedGetFunFact({ funFact }),
         onFailure: (error) => AppMessage.FailedGetFunFact({ error }),
+      })
+    )
+);
+
+// Deliberately fails so the demo can show the UI handling a rejected action.
+export const GetBrokenFact = Command.make(
+  'GetBrokenFact',
+  { mode: 'switch' },
+  () =>
+    Effect.tryPromise({
+      try: (signal) => serverClient.brokenFact({ signal }),
+      catch: (error) =>
+        error instanceof Error ? error.message : String(error),
+    }).pipe(
+      // The broken action always rejects; a success is still surfaced as an
+      // error so the demo never fails silently.
+      Effect.match({
+        onSuccess: () =>
+          AppMessage.FailedGetBrokenFact({
+            error: 'brokenFact unexpectedly succeeded',
+          }),
+        onFailure: (error) => AppMessage.FailedGetBrokenFact({ error }),
       })
     )
 );
@@ -48,6 +72,9 @@ export const App = Html.component({
     CompletedGetFunFact: ($, { funFact }) =>
       $.evolve({ fact: funFact, error: '' }),
     FailedGetFunFact: ($, { error }) => $.evolve({ error }),
+    ClickedGetBrokenFact: ($) =>
+      $.evolve({ fact: null, error: '' }).run(GetBrokenFact.make()),
+    FailedGetBrokenFact: ($, { error }) => $.evolve({ fact: null, error }),
   },
   view: (h, model) =>
     h.div.class(styles.container).children(
@@ -76,18 +103,31 @@ export const App = Html.component({
             'Born in ',
             h.span.class(styles.pill).children(String(h.props.year))
           ),
-        model.fact === null
-          ? null
-          : h.div.class(styles.fact).children(model.fact),
-        model.error === ''
-          ? null
-          : h.div.class(styles.error).children(model.error),
+        // The live regions stay mounted so screen readers announce updates.
+        h.div
+          .attrs({ role: 'status', 'aria-live': 'polite' })
+          .children(
+            model.fact === null
+              ? null
+              : h.div.class(styles.fact).children(model.fact)
+          ),
+        h.div.attrs({ role: 'alert' }).children(
+          model.error === ''
+            ? null
+            : h.div.class(styles.error).children(model.error)
+        ),
         h.button
           .attr('type', 'button')
           .class(styles.button)
-          .disabled(h.isRunning(GetFunFact))
+          .disabled(h.isRunning(GetFunFact) || h.isRunning(GetBrokenFact))
           .on('click', AppMessage.ClickedGetFunFact())
-          .children(h.isRunning(GetFunFact) ? 'Loading…' : 'Fun year fact')
+          .children(h.isRunning(GetFunFact) ? 'Loading…' : 'Fun year fact'),
+        h.button
+          .attr('type', 'button')
+          .class(styles.buttonSecondary)
+          .disabled(h.isRunning(GetFunFact) || h.isRunning(GetBrokenFact))
+          .on('click', AppMessage.ClickedGetBrokenFact())
+          .children(h.isRunning(GetBrokenFact) ? 'Failing…' : 'Broken fact')
       )
     ),
 });

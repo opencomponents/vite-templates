@@ -5,19 +5,37 @@ import { serverClient, type ActionOutput } from 'oc-server/client'
 
 const props = defineProps<{ name: string, year: number }>()
 
+type PendingAction = 'funFact' | 'brokenFact' | null;
+
 const fact = ref<ActionOutput<'funFact'> | null>(null);
-const loading = ref(false);
 const error = ref('');
+const pending = ref<PendingAction>(null);
 
 async function getFunFact() {
-  loading.value = true;
+  pending.value = 'funFact';
   error.value = '';
   try {
     fact.value = await serverClient.funFact({ year: props.year });
   } catch (err) {
-    error.value = String(err);
+    fact.value = null;
+    error.value = err instanceof Error ? err.message : String(err);
   } finally {
-    loading.value = false;
+    pending.value = null;
+  }
+}
+
+// Every action can fail. This one exists to prove it: the ServerError thrown
+// on the server is caught here and rendered in the alert region.
+async function getBrokenFact() {
+  pending.value = 'brokenFact';
+  fact.value = null;
+  error.value = '';
+  try {
+    await serverClient.brokenFact();
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    pending.value = null;
   }
 }
 </script>
@@ -31,10 +49,28 @@ async function getFunFact() {
       </div>
       <h1 class="title">Hello, <span class="name">{{ name }}</span></h1>
       <p class="subtitle">Born in <span class="pill">{{ year }}</span></p>
-      <div v-if="fact" class="fact">{{ fact.funFact }}</div>
-      <div v-if="error" class="error">{{ error }}</div>
-      <button class="button" @click="getFunFact" :disabled="loading">
-        {{ loading ? 'Loading…' : 'Fun year fact' }}
+      <!-- The live regions stay mounted so screen readers announce updates. -->
+      <div role="status" aria-live="polite">
+        <div v-if="fact" class="fact">{{ fact.funFact }}</div>
+      </div>
+      <div role="alert">
+        <div v-if="error" class="error">{{ error }}</div>
+      </div>
+      <button
+        class="button"
+        type="button"
+        @click="getFunFact"
+        :disabled="pending !== null"
+      >
+        {{ pending === 'funFact' ? 'Loading…' : 'Fun year fact' }}
+      </button>
+      <button
+        class="buttonSecondary"
+        type="button"
+        @click="getBrokenFact"
+        :disabled="pending !== null"
+      >
+        {{ pending === 'brokenFact' ? 'Failing…' : 'Broken fact' }}
       </button>
     </div>
   </div>
@@ -126,6 +162,34 @@ async function getFunFact() {
 }
 
 .button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.button:focus-visible,
+.buttonSecondary:focus-visible {
+  outline: 3px solid #4f46e5;
+  outline-offset: 2px;
+}
+
+.buttonSecondary {
+  margin-top: 12px;
+  width: 100%;
+  background-color: #ffffff;
+  color: #4f46e5;
+  border: 1px solid #4f46e5;
+  border-radius: 12px;
+  padding: 12px 24px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.buttonSecondary:hover {
+  background-color: #eef2ff;
+}
+
+.buttonSecondary:disabled {
   opacity: 0.6;
   cursor: default;
 }

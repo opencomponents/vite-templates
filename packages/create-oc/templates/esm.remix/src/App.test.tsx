@@ -14,6 +14,9 @@ describe('App - Page', () => {
       const view = render(<App />);
       await view.act(() => {});
       expect(view.$('button')?.textContent).toMatch(/Fun year fact/i);
+      expect(view.$('button:nth-of-type(2)')?.textContent).toMatch(
+        /Broken fact/i
+      );
       view.cleanup();
     } finally {
       delete (globalThis as any).__$$oc_initialData__;

@@ -34,7 +34,11 @@ describe('App - Page', () => {
       },
     });
 
-    const extraInfoButton = screen.getByText(/Fun year fact/i);
-    expect(extraInfoButton).toBeTruthy();
+    const funFactButton = screen.getByText(/Fun year fact/i);
+    expect(funFactButton).toBeTruthy();
+    expect(screen.getByText(/Broken fact/i)).toBeTruthy();
+    // The async outcomes are announced through live regions.
+    expect(screen.getByRole('status')).toBeTruthy();
+    expect(screen.getByRole('alert')).toBeTruthy();
   });
 });

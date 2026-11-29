@@ -2,20 +2,39 @@
   import logo from '../public/logo.png';
   import { type InitialData, serverClient } from 'oc-server/client';
 
+  type PendingAction = 'funFact' | 'brokenFact' | null;
+
   let { name, year }: InitialData = $props();
   let fact: string | null = $state(null);
-  let loading = $state(false);
   let error = $state('');
+  let pending: PendingAction = $state(null);
+
   let getFunFact = async () => {
-    loading = true;
+    pending = 'funFact';
     error = '';
     try {
       let response = await serverClient.funFact({ year });
       fact = response.funFact;
     } catch (err) {
-      error = String(err);
+      fact = null;
+      error = err instanceof Error ? err.message : String(err);
     } finally {
-      loading = false;
+      pending = null;
+    }
+  };
+
+  // Every action can fail. This one exists to prove it: the ServerError thrown
+  // on the server is caught here and rendered in the alert region.
+  let getBrokenFact = async () => {
+    pending = 'brokenFact';
+    fact = null;
+    error = '';
+    try {
+      await serverClient.brokenFact();
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    } finally {
+      pending = null;
     }
   };
 </script>
@@ -28,14 +47,32 @@
     </div>
     <h1 class="title">Hello, <span class="name">{name}</span></h1>
     <p class="subtitle">Born in <span class="pill">{year}</span></p>
-    {#if fact}
-      <div class="fact">{fact}</div>
-    {/if}
-    {#if error}
-      <div class="error">{error}</div>
-    {/if}
-    <button class="button" onclick={getFunFact} disabled={loading}>
-      {loading ? 'Loading…' : 'Fun year fact'}
+    <!-- The live regions stay mounted so screen readers announce updates. -->
+    <div role="status" aria-live="polite">
+      {#if fact}
+        <div class="fact">{fact}</div>
+      {/if}
+    </div>
+    <div role="alert">
+      {#if error}
+        <div class="error">{error}</div>
+      {/if}
+    </div>
+    <button
+      class="button"
+      type="button"
+      onclick={getFunFact}
+      disabled={pending !== null}
+    >
+      {pending === 'funFact' ? 'Loading…' : 'Fun year fact'}
+    </button>
+    <button
+      class="buttonSecondary"
+      type="button"
+      onclick={getBrokenFact}
+      disabled={pending !== null}
+    >
+      {pending === 'brokenFact' ? 'Failing…' : 'Broken fact'}
     </button>
   </div>
 </div>
@@ -126,6 +163,34 @@
   }
 
   .button:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .button:focus-visible,
+  .buttonSecondary:focus-visible {
+    outline: 3px solid #4f46e5;
+    outline-offset: 2px;
+  }
+
+  .buttonSecondary {
+    margin-top: 12px;
+    width: 100%;
+    background-color: #ffffff;
+    color: #4f46e5;
+    border: 1px solid #4f46e5;
+    border-radius: 12px;
+    padding: 12px 24px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .buttonSecondary:hover {
+    background-color: #eef2ff;
+  }
+
+  .buttonSecondary:disabled {
     opacity: 0.6;
     cursor: default;
   }

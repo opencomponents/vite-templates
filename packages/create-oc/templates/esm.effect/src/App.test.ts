@@ -15,6 +15,13 @@ it.effect('renders the initial greeting and fun fact button', () =>
       .expect(HtmlLocator.role('heading', { name: 'Hello, Jane Doe' }))
       .toExist()
       .expect(HtmlLocator.role('button', { name: 'Fun year fact' }))
+      .toExist()
+      .expect(HtmlLocator.role('button', { name: 'Broken fact' }))
+      .toExist()
+      // The async outcomes are announced through live regions.
+      .expect(HtmlLocator.role('status'))
+      .toExist()
+      .expect(HtmlLocator.role('alert'))
       .toExist();
   })
 );
