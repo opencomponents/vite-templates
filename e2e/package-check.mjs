@@ -40,7 +40,19 @@ function discoverComponents() {
 
 async function checkComponent(component) {
   const componentPath = path.join(BUILD_DIR, component);
-  await cli.package({ componentPath, logger: quietLogger });
+
+  // Remove any package left by a previous run so the existence check below can
+  // only pass because this run produced it.
+  fs.rmSync(path.join(componentPath, '_package'), {
+    recursive: true,
+    force: true,
+  });
+
+  await new Promise((resolve, reject) => {
+    cli.package({ componentPath, logger: quietLogger }, (err) =>
+      err ? reject(err) : resolve()
+    );
+  });
 
   for (const file of ['template.js', 'server.js']) {
     if (!fs.existsSync(path.join(componentPath, '_package', file))) {

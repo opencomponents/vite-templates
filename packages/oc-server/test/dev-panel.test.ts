@@ -275,3 +275,23 @@ describe('oc() dev parameters panel', () => {
     expect(response.body).not.toContain('/__oc/panel.js');
   });
 });
+
+describe('oc() Vite config', () => {
+  const getConfig = (options?: { port?: number }) => {
+    const plugin = oc(options);
+    const config = plugin.config as unknown as (
+      config: unknown,
+      env: unknown
+    ) => { server?: { port?: number } } | undefined;
+
+    return config({}, {});
+  };
+
+  it('sets the Vite dev server port from the port option', () => {
+    expect(getConfig({ port: 4599 })).toEqual({ server: { port: 4599 } });
+  });
+
+  it('leaves the config untouched when no port is given', () => {
+    expect(getConfig()).toBeUndefined();
+  });
+});

@@ -4,6 +4,7 @@ import { resolveParams } from './params';
 import type { ParamDefinition } from './params';
 
 interface OcVitePluginOptions {
+  /** Port for the Vite dev server. Omit to use Vite's default (or config). */
   port?: number;
   panel?: boolean;
 }
@@ -20,6 +21,9 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
 
   return {
     name: 'oc-vite-plugin',
+    config() {
+      return options.port ? { server: { port: options.port } } : undefined;
+    },
     async configureServer(server: ViteDevServer) {
       const fs = moduleRequire('node:fs');
       const path = moduleRequire('node:path');
