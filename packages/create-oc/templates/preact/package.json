@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "lint": "eslint --max-warnings 0 --ext .js,.jsx,.ts,.tsx src",
-    "dev": "oc-server dev",
+    "dev": "vite dev",
     "build": "tsc --noEmit && oc package .",
     "test": "vitest"
   },
@@ -26,8 +26,8 @@
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/preact": "^3.2.4",
     "jsdom": "^30.1.2",
-    "oc-server": "^4.0.5",
-    "oc-template-preact-compiler": "^4.0.4",
+    "oc-server": "^4.1.0",
+    "oc-template-preact-compiler": "^5.0.0",
     "preact": "^11.0.1",
     "typescript": "5.9.3",
     "vitest": "^5.0.3",

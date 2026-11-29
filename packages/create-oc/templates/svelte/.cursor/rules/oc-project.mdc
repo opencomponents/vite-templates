@@ -35,14 +35,11 @@ OpenComponents is a microfrontend technology that resembles a Vite project but w
 
 ## Development Commands
 
-- Run locally with: `oc dev folder-where-to-run [port] [options]`
-- Execute from parent folder (not component folder)
-- Default port: 3000 (can be overridden)
-- Common options:
-  - `--components component-name`: Load only specific component(s)
-  - `--prefix=/path/`: Simulate registry prefix for production matching
-  - `--fallbackRegistryUrl=url`: Fetch missing components from remote registry
-- Example: `oc dev .. 3030 --components mycomponent --prefix=/registry/`
+- Run locally with: `npm run dev` (Vite dev server with the OC component preview, when the template provides it)
+- Default port: 5173 (Vite picks the next free port when it is taken)
+- Parameters are read from the URL query string, e.g. `?name=Ada&year=1986`
+- To preview several components through a registry, run `oc dev folder-where-to-run [port] [options]` from the parent folder
+- Registry options include `--components component-name`, `--prefix=/path/` and `--fallbackRegistryUrl=url`
 
 ## Server Architecture
 
@@ -202,7 +199,7 @@ import {
   ActionOutput,
   getInitialData,
 } from "oc-server";
-import styles from "./styles.css"; // Always CSS modules in OC
+import styles from "./styles.module.css"; // Always CSS modules in OC
 import logo from "../public/logo.png"; // Auto-resolved to staticPath
 
 // Type-safe interfaces from server module declaration
@@ -269,7 +266,7 @@ export default App; // Required: Must be default export
   - `fire(eventName, data?)`: Emit an event with optional data payload.
   - `reset()`: Remove all registered event listeners.
 
-- **Local Development**: `oc dev` simulates an OC Registry (like npm for components)
+- **Local Development**: `npm run dev` serves the component with a mocked OC registry; `oc dev` simulates a full registry (like npm for components)
 - **Static assets**: Auto-resolved using Vite's `experimental.renderBuiltUrl`
 - **CSS Modules**: All CSS imports are automatically CSS modules
 - **Default Export Required**: Client components must use default export for OC build wrapper

@@ -4,7 +4,7 @@ import {
   type InitialData,
   type ActionOutput,
 } from 'oc-server/client';
-import styles from './styles.css';
+import styles from './styles.module.css';
 import logo from '../public/logo.png';
 
 type FunFact = ActionOutput<'funFact'>;

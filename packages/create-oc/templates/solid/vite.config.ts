@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite';
+import { oc } from 'oc-server/vite';
 import { plugin as solidPlugin } from 'oc-template-solid-compiler/dist/lib/hmr';
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [solidPlugin()],
+  plugins: [oc(), solidPlugin()],
   // @ts-ignore Missing test property
   test: {
     environment: 'jsdom',
