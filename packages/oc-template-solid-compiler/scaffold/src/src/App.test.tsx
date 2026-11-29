@@ -30,7 +30,8 @@ describe('App - Page', () => {
       </DataProvider>
     ));
 
-    const extraInfoButton = getByText(/Fun year fact/i);
-    expect(extraInfoButton).toBeTruthy();
+    const funFactButton = getByText(/Fun year fact/i);
+    expect(funFactButton).toBeTruthy();
+    expect(getByText(/Broken fact/i)).toBeTruthy();
   });
 });

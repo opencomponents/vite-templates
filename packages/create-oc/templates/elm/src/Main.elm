@@ -28,7 +28,7 @@ main =
 
 
 type alias Model =
-    { staticPath : String, name : String, year : Int, funFact : Maybe String, error : Maybe String, loading : Bool }
+    { staticPath : String, name : String, year : Int, funFact : Maybe String, error : Maybe String, loading : Bool, brokenLoading : Bool }
 
 
 type alias DataRequest =
@@ -37,6 +37,10 @@ type alias DataRequest =
 
 type alias ActionResponse =
     { funFact : String, error : String }
+
+
+type alias BrokenResponse =
+    { error : String }
 
 
 encode : DataRequest -> E.Value
@@ -53,7 +57,7 @@ init flags =
             model
 
         Err _ ->
-            { staticPath = "", name = "", year = 0, funFact = Nothing, error = Nothing, loading = False }
+            { staticPath = "", name = "", year = 0, funFact = Nothing, error = Nothing, loading = False, brokenLoading = False }
     , Cmd.none
     )
 
@@ -65,6 +69,8 @@ init flags =
 type Msg
     = GetFunFact
     | Recv E.Value
+    | GetBrokenFact
+    | RecvBroken E.Value
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
@@ -84,6 +90,19 @@ update msg model =
 
                 Err _ ->
                     ( { model | loading = False, error = Just "Something went wrong" }, Cmd.none )
+
+        -- Every action can fail. This one exists to prove it: the ServerError
+        -- thrown on the server comes back through the broken-fact port.
+        GetBrokenFact ->
+            ( { model | brokenLoading = True, funFact = Nothing, error = Nothing }, askBrokenFact E.null )
+
+        RecvBroken data ->
+            case D.decodeValue brokenResponseDecoder data of
+                Ok res ->
+                    ( { model | brokenLoading = False, error = Just res.error }, Cmd.none )
+
+                Err _ ->
+                    ( { model | brokenLoading = False, error = Just "Something went wrong" }, Cmd.none )
 
 
 
@@ -164,7 +183,9 @@ view model =
 
                 Just fact ->
                     div
-                        [ css
+                        [ Attr.attribute "role" "status"
+                        , Attr.attribute "aria-live" "polite"
+                        , css
                             [ marginTop (px 20)
                             , backgroundColor (hex "eef2ff")
                             , borderLeft3 (px 4) solid (hex "4f46e5")
@@ -182,7 +203,8 @@ view model =
 
                 Just message ->
                     div
-                        [ css
+                        [ Attr.attribute "role" "alert"
+                        , css
                             [ marginTop (px 20)
                             , backgroundColor (hex "fef2f2")
                             , borderLeft3 (px 4) solid (hex "ef4444")
@@ -206,11 +228,13 @@ view model =
                     , fontSize (px 15)
                     , fontWeight (int 600)
                     , cursor pointer
-                    , opacity (num (if model.loading then 0.6 else 1))
+                    , opacity (num (if model.loading || model.brokenLoading then 0.6 else 1))
                     , hover [ backgroundColor (hex "4338ca") ]
+                    , focus [ outline3 (px 3) solid (hex "4f46e5"), outlineOffset (px 2) ]
                     ]
+                , Attr.type_ "button"
                 , onClick GetFunFact
-                , Attr.disabled model.loading
+                , Attr.disabled (model.loading || model.brokenLoading)
                 ]
                 [ text
                     (if model.loading then
@@ -218,6 +242,34 @@ view model =
 
                      else
                         "Fun year fact"
+                    )
+                ]
+            , button
+                [ css
+                    [ marginTop (px 12)
+                    , width (pct 100)
+                    , backgroundColor (hex "ffffff")
+                    , color (hex "4f46e5")
+                    , border3 (px 1) solid (hex "4f46e5")
+                    , borderRadius (px 12)
+                    , padding2 (px 12) (px 24)
+                    , fontSize (px 15)
+                    , fontWeight (int 600)
+                    , cursor pointer
+                    , opacity (num (if model.loading || model.brokenLoading then 0.6 else 1))
+                    , hover [ backgroundColor (hex "eef2ff") ]
+                    , focus [ outline3 (px 3) solid (hex "4f46e5"), outlineOffset (px 2) ]
+                    ]
+                , Attr.type_ "button"
+                , onClick GetBrokenFact
+                , Attr.disabled (model.loading || model.brokenLoading)
+                ]
+                [ text
+                    (if model.brokenLoading then
+                        "Failing…"
+
+                     else
+                        "Broken fact"
                     )
                 ]
             ]
@@ -230,14 +282,14 @@ view model =
 
 subscriptions : Model -> Sub Msg
 subscriptions _ =
-    getFunFact Recv
+    Sub.batch [ getFunFact Recv, getBrokenFact RecvBroken ]
 
 
 decoder : D.Decoder Model
 decoder =
     D.map3
         (\staticPath name year ->
-            { staticPath = staticPath, name = name, year = year, funFact = Nothing, error = Nothing, loading = False }
+            { staticPath = staticPath, name = name, year = year, funFact = Nothing, error = Nothing, loading = False, brokenLoading = False }
         )
         (D.field "staticPath" D.string)
         (D.field "name" D.string)
@@ -251,6 +303,12 @@ responseDecoder =
         (D.field "error" D.string)
 
 
+brokenResponseDecoder : D.Decoder BrokenResponse
+brokenResponseDecoder =
+    D.map BrokenResponse
+        (D.field "error" D.string)
+
+
 
 -- PORTS
 
@@ -259,3 +317,9 @@ port askFunFact : E.Value -> Cmd msg
 
 
 port getFunFact : (E.Value -> msg) -> Sub msg
+
+
+port askBrokenFact : E.Value -> Cmd msg
+
+
+port getBrokenFact : (E.Value -> msg) -> Sub msg

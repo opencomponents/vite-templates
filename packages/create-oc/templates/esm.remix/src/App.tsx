@@ -8,25 +8,44 @@ import styles from './styles.module.css';
 import logo from '../public/logo.png';
 
 type FunFact = ActionOutput<'funFact'>;
+type PendingAction = 'funFact' | 'brokenFact' | null;
 
 export default function App(handle: Handle) {
   // This comes from the entry.server.ts handler return value
   const { name, year } = getInitialData();
   let fact: FunFact | null = null;
-  let loading = false;
   let error = '';
+  let pending: PendingAction = null;
 
   const getFunFact = async () => {
-    loading = true;
+    pending = 'funFact';
     error = '';
     handle.update();
     try {
       // Call the server action with type safety
       fact = await serverClient.funFact({ year });
     } catch (err) {
-      error = String(err);
+      fact = null;
+      error = err instanceof Error ? err.message : String(err);
     } finally {
-      loading = false;
+      pending = null;
+      handle.update();
+    }
+  };
+
+  // Every action can fail. This one exists to prove it: the ServerError thrown
+  // on the server is caught here and rendered in the alert region.
+  const getBrokenFact = async () => {
+    pending = 'brokenFact';
+    fact = null;
+    error = '';
+    handle.update();
+    try {
+      await serverClient.brokenFact();
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    } finally {
+      pending = null;
       handle.update();
     }
   };
@@ -51,14 +70,28 @@ export default function App(handle: Handle) {
         <p className={styles.subtitle}>
           Born in <span className={styles.pill}>{year}</span>
         </p>
-        {fact && <div className={styles.fact}>{fact.funFact}</div>}
-        {error && <div className={styles.error}>{error}</div>}
+        {/* The live regions stay mounted so screen readers announce updates. */}
+        <div role="status" aria-live="polite">
+          {fact && <div className={styles.fact}>{fact.funFact}</div>}
+        </div>
+        <div role="alert">
+          {error && <div className={styles.error}>{error}</div>}
+        </div>
         <button
           className={styles.button}
+          type="button"
           mix={[on<HTMLButtonElement>('click', getFunFact)]}
-          disabled={loading}
+          disabled={pending !== null}
         >
-          {loading ? 'Loading…' : 'Fun year fact'}
+          {pending === 'funFact' ? 'Loading…' : 'Fun year fact'}
+        </button>
+        <button
+          className={styles.buttonSecondary}
+          type="button"
+          mix={[on<HTMLButtonElement>('click', getBrokenFact)]}
+          disabled={pending !== null}
+        >
+          {pending === 'brokenFact' ? 'Failing…' : 'Broken fact'}
         </button>
       </div>
     </div>

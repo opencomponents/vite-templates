@@ -32,7 +32,11 @@ describe('App - Page', () => {
       </DataProvider>
     );
 
-    const extraInfoButton = screen.getByText(/Fun year fact/i);
-    expect(extraInfoButton).toBeTruthy();
+    const funFactButton = screen.getByRole('button', { name: 'Fun year fact' });
+    expect(funFactButton).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Broken fact' })).toBeTruthy();
+    // The async outcomes are announced through live regions.
+    expect(screen.getByRole('status')).toBeTruthy();
+    expect(screen.getByRole('alert')).toBeTruthy();
   });
 });

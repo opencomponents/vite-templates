@@ -281,35 +281,54 @@ export function oc(options: OcVitePluginOptions = {}): Plugin {
               body += chunk.toString();
             });
             req.on('end', async () => {
-              const { action, parameters } = JSON.parse(body).components[0];
-              const { context, responseHeaders } = getContext(
-                plugins,
-                req as any,
-                parameters,
-                action
-              );
-              const props = await serverProvider.dataProvider(context);
+              try {
+                const { action, parameters } = JSON.parse(body).components[0];
+                const { context, responseHeaders } = getContext(
+                  plugins,
+                  req as any,
+                  parameters,
+                  action
+                );
+                const props = await serverProvider.dataProvider(context);
 
-              const response = [
-                {
-                  status: 200,
-                  response: {
-                    data: {
-                      component: {
-                        props,
+                const response = [
+                  {
+                    status: 200,
+                    response: {
+                      data: {
+                        component: {
+                          props,
+                        },
                       },
                     },
                   },
-                },
-              ];
+                ];
 
-              for (const [key, value] of Object.entries(responseHeaders)) {
-                res.setHeader(key, value as string);
+                for (const [key, value] of Object.entries(responseHeaders)) {
+                  res.setHeader(key, value as string);
+                }
+
+                res.statusCode = 200;
+                res.setHeader('Content-Type', 'application/json');
+                res.end(JSON.stringify(response));
+              } catch (e) {
+                // Actions may reject (e.g. throw ServerError). Keep the dev
+                // server alive and return the error in the OC response
+                // envelope so the client-side catch receives the message.
+                const error = e as Error & { status?: number };
+                const response = [
+                  {
+                    status: error.status ?? 500,
+                    response: {
+                      code: 'GENERIC_ERROR',
+                      error: error.message ?? String(error),
+                    },
+                  },
+                ];
+                res.statusCode = 200;
+                res.setHeader('Content-Type', 'application/json');
+                res.end(JSON.stringify(response));
               }
-
-              res.statusCode = 200;
-              res.setHeader('Content-Type', 'application/json');
-              res.end(JSON.stringify(response));
             });
           } catch (e) {
             server.ssrFixStacktrace(e as Error);

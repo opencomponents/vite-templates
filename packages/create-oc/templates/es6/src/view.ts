@@ -14,26 +14,65 @@ const onRender = (cb: (element: HTMLElement) => void) => {
   }
 };
 
+const errorMessage = (err: unknown) =>
+  err instanceof Error ? err.message : String(err);
+
 export default ({ name, year }: InitialData) => {
   onRender((element) => {
-    const button = element.querySelector(
+    const funFactButton = element.querySelector(
       `.${styles.button}`
-    ) as HTMLButtonElement | null;
-    button?.addEventListener('click', async () => {
-      const target = element.querySelector('#fun-year-fact')!;
-      button.disabled = true;
-      button.textContent = 'Loading…';
+    ) as HTMLButtonElement;
+    const brokenFactButton = element.querySelector(
+      `.${styles.buttonSecondary}`
+    ) as HTMLButtonElement;
+    const factRegion = element.querySelector('#fun-year-fact') as HTMLElement;
+    const errorRegion = element.querySelector('#fact-error') as HTMLElement;
+
+    // Clear the previous outcome before every request so the live regions only
+    // announce the result that is current.
+    const reset = () => {
+      factRegion.className = '';
+      factRegion.textContent = '';
+      errorRegion.className = '';
+      errorRegion.textContent = '';
+    };
+    const setDisabled = (disabled: boolean) => {
+      funFactButton.disabled = disabled;
+      brokenFactButton.disabled = disabled;
+    };
+
+    funFactButton.addEventListener('click', async () => {
+      reset();
+      setDisabled(true);
+      funFactButton.textContent = 'Loading…';
       try {
         // Call the server action
         const { funFact } = await serverClient.funFact({ year });
-        target.className = styles.fact;
-        target.textContent = funFact;
+        factRegion.className = styles.fact;
+        factRegion.textContent = funFact;
       } catch (err) {
-        target.className = styles.error;
-        target.textContent = String(err);
+        errorRegion.className = styles.error;
+        errorRegion.textContent = errorMessage(err);
       } finally {
-        button.disabled = false;
-        button.textContent = 'Fun year fact';
+        setDisabled(false);
+        funFactButton.textContent = 'Fun year fact';
+      }
+    });
+
+    // Every action can fail. This one exists to prove it: the ServerError
+    // thrown on the server is shown in the alert region.
+    brokenFactButton.addEventListener('click', async () => {
+      reset();
+      setDisabled(true);
+      brokenFactButton.textContent = 'Failing…';
+      try {
+        await serverClient.brokenFact();
+      } catch (err) {
+        errorRegion.className = styles.error;
+        errorRegion.textContent = errorMessage(err);
+      } finally {
+        setDisabled(false);
+        brokenFactButton.textContent = 'Broken fact';
       }
     });
   });
@@ -47,9 +86,13 @@ export default ({ name, year }: InitialData) => {
         </div>
         <h1 class="${styles.title}">Hello, <span class="${styles.name}">${name}</span></h1>
         <p class="${styles.subtitle}">Born in <span class="${styles.pill}">${year}</span></p>
-        <div id="fun-year-fact"></div>
-        <button class="${styles.button}">
+        <div id="fun-year-fact" role="status" aria-live="polite"></div>
+        <div id="fact-error" role="alert"></div>
+        <button class="${styles.button}" type="button">
           Fun year fact
+        </button>
+        <button class="${styles.buttonSecondary}" type="button">
+          Broken fact
         </button>
       </div>
     </div>
